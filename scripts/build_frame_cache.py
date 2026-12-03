@@ -14,6 +14,8 @@ and `index.parquet`. Needs the archive (SOLARIS_ARCHIVE_ROOT, from `~/.solaris_e
     python scripts/build_frame_cache.py prev --table slot_table_lasco12.parquet --prev-file lasco_c2_prev12.parquet --naxis 1024
     python scripts/build_frame_cache.py build --table slot_table_lasco12.parquet --prev-file lasco_c2_prev12.parquet \
         --rd-only --rd-channel lasco_c2_rd12
+    # 2026-12: raw C2 only, at the twelve 2-hour slots, in its own channel (no running difference)
+    python scripts/build_frame_cache.py build --table slot_table_lasco12.parquet --raw-channel lasco_c2_12
 """
 import argparse
 import os
@@ -107,20 +109,22 @@ def cmd_calibrate(args, data_dir):
 _G = {}
 
 
-def _init(root, cache_dir, calib, rd_only=False, rd_channel="lasco_c2_rd"):
-    _G.update(root=Path(root), cache_dir=Path(cache_dir), calib=calib, rd_only=rd_only, rd_channel=rd_channel)
+def _init(root, cache_dir, calib, rd_only=False, rd_channel="lasco_c2_rd", raw_channel=None):
+    _G.update(root=Path(root), cache_dir=Path(cache_dir), calib=calib, rd_only=rd_only, rd_channel=rd_channel,
+              raw_channel=raw_channel)
 
 
 def _one(row):
     """Process one slot row → list of (source, slot_time, path, status)."""
     root, cache_dir, calib = _G["root"], _G["cache_dir"], _G["calib"]
     src, st, fp, prev = row
-    out = cache_path(cache_dir, src, st)
+    raw = _G["raw_channel"] if src == "lasco_c2" else None      # raw C2 only, under this channel name
+    out = cache_path(cache_dir, raw or src, st)
     res = []
     try:
         rd_only = _G["rd_only"] and src == "lasco_c2"
         rd = _G["rd_channel"]
-        todo = ([] if rd_only else [src]) + ([rd] if src == "lasco_c2" else [])
+        todo = ([] if rd_only else [raw or src]) + ([rd] if src == "lasco_c2" and not raw else [])
         outs = {s: cache_path(cache_dir, s, st) for s in todo}
         if all(p.exists() for p in outs.values()):
             return [(s, st, str(p), "exists") for s, p in outs.items()]
@@ -136,8 +140,8 @@ def _one(row):
         if not rd_only:
             out.parent.mkdir(parents=True, exist_ok=True)
             np.save(out, arr)
-            res.append((src, st, str(out), "ok"))
-        if src == "lasco_c2":
+            res.append((raw or src, st, str(out), "ok"))
+        if src == "lasco_c2" and not raw:
             o2 = outs[rd]
             if prev:
                 q, hq = load_frame(root / prev)
@@ -164,7 +168,7 @@ def cmd_build(args, data_dir):
     rows = [(a, b, c, (None if pd.isna(d) else d)) for a, b, c, d in zip(t.source, t.slot_time, t.file_path, t.prev_path)]
     print(f"{len(rows)} slot frames, archive {root}, cache {cache_dir}, {args.workers} workers, calib {calib}")
     t0, done, log = time.time(), 0, []
-    with Pool(args.workers, initializer=_init, initargs=(root, cache_dir, calib, args.rd_only, args.rd_channel)) as pool:
+    with Pool(args.workers, initializer=_init, initargs=(root, cache_dir, calib, args.rd_only, args.rd_channel, args.raw_channel)) as pool:
         for res in pool.imap_unordered(_one, rows, chunksize=4):
             log.extend(res)
             done += 1
@@ -174,7 +178,8 @@ def cmd_build(args, data_dir):
                 print(f"  {done}/{len(rows)} slots, {rate:.1f}/s, eta {(len(rows) - done) / max(rate, 1e-6) / 60:.0f} min, "
                       f"{bad} errors", flush=True)
     idx = pd.DataFrame(log, columns=["source", "slot_time", "path", "status"])
-    idx.to_parquet(cache_dir / (f"build_log_{args.rd_channel}.parquet" if args.rd_only else "build_log.parquet"), index=False)
+    tag = args.rd_channel if args.rd_only else args.raw_channel
+    idx.to_parquet(cache_dir / (f"build_log_{tag}.parquet" if tag else "build_log.parquet"), index=False)
     print(idx.status.str.split(":").str[0].value_counts().to_string())
     return cmd_index(args, data_dir)
 
@@ -204,6 +209,8 @@ def main() -> int:
     p.add_argument("--prev-file", default="lasco_c2_prev.parquet", help="prev / build: previous-C2-frame table")
     p.add_argument("--rd-only", action="store_true", help="build: LASCO running difference only, no raw C2 frame")
     p.add_argument("--rd-channel", default="lasco_c2_rd", help="build: cache channel name for the running difference")
+    p.add_argument("--raw-channel", default=None,
+                   help="build: write the raw LASCO C2 frame under this channel name and skip the running difference")
     p.add_argument("--naxis", type=int, default=None, help="prev: only previous frames of this image size")
     args = p.parse_args()
     data_dir = default_data_dir()
