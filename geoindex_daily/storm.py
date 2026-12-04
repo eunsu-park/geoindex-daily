@@ -81,3 +81,103 @@ def longest_gap(valid: np.ndarray) -> int:
         run = 0 if v else run + 1
         best = max(best, run)
     return best
+
+
+# ---- Gate B dataset: every-3-hour issue times with causal inputs --------------------------------------------------
+
+L1_SPACECRAFT = ("ACE", "DSCOVR", "WIND", "SOHO")
+# Storm-blocked cross-validation inside split A's training and validation years: whole calendar years per fold,
+# assigned so each fold holds 37–40 of the 192 triggered storm episodes and at least one with a peak ap ≥ 132
+# (counts of 2026-12-04, every-3-hour schedule; the test years 2022–2025 are in no fold).
+CV_YEAR_FOLD = {2015: 0, 2012: 1, 2021: 1, 2016: 2, 2018: 2, 2020: 2, 2013: 3, 2017: 3, 2010: 4, 2011: 4, 2014: 4, 2019: 4}
+CV_FOLDS = 5
+
+
+def sw_inputs(sw: pd.DataFrame, min_coverage: float = 0.6) -> pd.DataFrame:
+    """Solar wind model inputs per 3-hour bin: <name> (NaN below the coverage rule), cov_<name> and m_<name> (1 valid).
+
+    `sw` is the table of `load_omni_3h`. A value is kept when at least `min_coverage` of the bin's 5-minute slots
+    are valid; nothing is filled here (the imputation value is fitted on the training origins at training time).
+    """
+    out = {}
+    for n in SW_VARS:
+        cov = sw[f"n_{n}"] / SLOTS_PER_BIN
+        ok = cov >= min_coverage
+        out[n], out[f"cov_{n}"], out[f"m_{n}"] = sw[n].where(ok), cov, ok.astype(np.int8)
+    return pd.DataFrame(out, index=sw.index)
+
+
+def image_slot_times(t, n: int, step_hours: int) -> pd.DatetimeIndex:
+    """The `n` image slots (every `step_hours` from 00 UT) strictly before issue time t, oldest first.
+
+    A slot's frame is taken within ± step_hours / 2 of the slot time, so a slot before t on the 3-hour issue grid
+    has its frame at or before t. At a 00 UT issue these are the slots of the n · step_hours / 24 UT days before,
+    i.e. the window of the daily schedule.
+    """
+    last = (pd.Timestamp(t) - pd.Timedelta(1, "us")).floor(f"{step_hours}h")
+    return pd.date_range(end=last, periods=n, freq=f"{step_hours}h")
+
+
+def window_complete(ok: pd.Series, issue_times: pd.DatetimeIndex, n: int, step_hours: int) -> np.ndarray:
+    """True where all `n` slots of `image_slot_times` are True in `ok` (index = slot time, regular grid)."""
+    full = ok.astype(int).rolling(n, min_periods=n).sum() == n            # indexed by the window's last slot
+    last = (issue_times - pd.Timedelta(1, "us")).floor(f"{step_hours}h")
+    return full.reindex(last).fillna(False).to_numpy(bool)
+
+
+def causal_fill(own: pd.Series, max_hours: int = 24) -> pd.DataFrame:
+    """Fill rule for slots without a frame that never looks ahead: the nearest earlier slot within `max_hours`.
+
+    `own` (index = slot time, regular grid) is True where the slot has its own frame. Returns per slot `fill`
+    (own / earlier / neutral), `source_slot` (NaT for neutral) and `offset_h` (≤ 0). The daily schedule's rule
+    (scripts/fill_lasco12.py) takes the nearest slot on either side, which can lie after an issue time.
+    """
+    t = own.index.to_series()
+    src = t.where(own.to_numpy()).ffill()
+    off = (src - t).dt.total_seconds() / 3600
+    src = src.where(off >= -max_hours)
+    fill = np.where(own.to_numpy(), "own", np.where(src.notna().to_numpy(), "earlier", "neutral"))
+    return pd.DataFrame({"slot_time": own.index, "fill": fill, "source_slot": src.to_numpy(),
+                         "offset_h": off.where(src.notna()).to_numpy()})
+
+
+def cv_fold(issue_times: pd.DatetimeIndex, year_fold: dict = CV_YEAR_FOLD) -> np.ndarray:
+    """Cross-validation fold of each issue time, by the calendar year of its last input bin; −1 for other years."""
+    return (issue_times - BIN).year.map(lambda y: year_fold.get(y, -1)).to_numpy()
+
+
+def cv_train_mask(issue_times: pd.DatetimeIndex, fold: np.ndarray, k: int, purge_hours: int = 168) -> np.ndarray:
+    """Training origins for validation fold k: the other folds, minus origins within `purge_hours` of a fold-k origin.
+
+    168 h = the 4-day lookback plus the 72-h horizon, so no training window (inputs or target) overlaps a
+    validation window at any horizon and a storm at a year boundary is never on both sides.
+    """
+    val = issue_times[fold == k]
+    pos = np.searchsorted(val, issue_times)
+    gap = pd.Timedelta(hours=purge_hours)
+    near = np.zeros(len(issue_times), bool)
+    for side in (pos - 1, pos):
+        ok = (side >= 0) & (side < len(val))
+        near[ok] |= np.abs(issue_times[ok] - val[side[ok]]) < gap
+    return (fold >= 0) & (fold != k) & ~near
+
+
+def load_donki_drivers(conn) -> tuple[pd.Series, pd.Series]:
+    """DONKI event times for after-the-fact driver labels (swpy_data): CME-linked shocks at Earth, HSS seen at L1."""
+    cur = conn.cursor()
+    cur.execute("select distinct i.event_time at time zone 'UTC' from donki_ips i join donki_link l "
+                "on l.activity_id = i.activity_id where i.location = 'Earth' and l.linked_id like '%%-CME-%%' order by 1")
+    shocks = pd.Series(pd.to_datetime([r[0] for r in cur.fetchall()]))
+    cur.execute("select event_time at time zone 'UTC', instruments from donki_hss order by 1")
+    rows = [r for r in cur.fetchall() if any(s in (r[1] or "").upper() for s in L1_SPACECRAFT)]
+    return shocks, pd.Series(pd.to_datetime([r[0] for r in rows]))
+
+
+def episode_drivers(ep: pd.DataFrame, shocks: pd.Series, hss: pd.Series, before_hours: int = 48) -> list[str]:
+    """CME: a CME-linked shock at Earth in [start − before_hours, end]; HSS: a high-speed stream there; else unknown."""
+    out = []
+    for s, e in zip(ep.start, ep.end):
+        lo = s - pd.Timedelta(hours=before_hours)
+        c, h = ((shocks >= lo) & (shocks <= e)).any(), ((hss >= lo) & (hss <= e)).any()
+        out.append("mixed" if c and h else "CME" if c else "HSS" if h else "unknown")
+    return out
