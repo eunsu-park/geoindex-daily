@@ -1,7 +1,7 @@
-"""Pull the SWPC PRF 27-day outlook table (loaded by solaris-data) into the local parquet.
+"""Pull the SWPC 27-day outlook table (collected on the data server) into the local parquet.
 
 `eval_swpc.py` and `compare_on_prf_issues.py` read `<data dir>/swpc/prf_outlook.parquet`;
-this refreshes it from `space_weather.swpc_prf_outlook`. Needs the DB, not the NAS.
+this refreshes it from `swpy_data.swpc_27day_outlook`. Needs the DB, not the NAS.
 
     python scripts/load_swpc_prf.py
     python scripts/load_swpc_prf.py --start 2010-01-01 --end 2025-12-31
@@ -25,7 +25,7 @@ def main() -> int:
     args = p.parse_args()
 
     out = Path(args.out) if args.out else default_data_dir() / "swpc" / "prf_outlook.parquet"
-    with connect("space_weather") as conn:
+    with connect("swpy_data") as conn:
         df = load_prf_outlook(conn, args.start, args.end)
     out.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(out, index=False)

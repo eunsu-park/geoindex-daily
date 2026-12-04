@@ -1,7 +1,7 @@
 """Build the daily feature table for the lead-1 track → parquet.
 
-Needs daily_index.parquet (scripts/build_daily_index.py) and the SOLARIS_DB_* env vars for
-the `space_weather` database; no NAS.
+Needs daily_index.parquet (scripts/build_daily_index.py) and the SWPY_DB_* env vars (~/.research_env) for
+the `swpy_data` database; no NAS.
 
     python scripts/build_daily_features.py                 # → $GEOINDEX_DAILY_DATA/daily_features.parquet
     python scripts/build_daily_features.py --out /tmp/f.parquet --start 2010-01-01 --end 2026-01-01
@@ -28,7 +28,7 @@ def main() -> int:
     data = default_data_dir()
     daily_index = Path(args.daily_index) if args.daily_index else data / "daily_index.parquet"
     out = Path(args.out) if args.out else data / "daily_features.parquet"
-    with connect("space_weather") as conn:
+    with connect("swpy_data") as conn:
         df = build_daily_features(daily_index, conn, out, args.start, args.end)
     print(f"wrote {out}: {len(df)} days {df.index.min().date()} .. {df.index.max().date()}")
     cols = ["ap", "f107", "sn"] + XRAY_COLUMNS[:-1] + SW_COLUMNS[:-1]

@@ -1,7 +1,7 @@
 """Build the 3-hour feature table for phase l6 (3-hour ap, GOES X-ray 3-hour mean / max) → parquet.
 
-Needs the GFZ file (scripts/build_daily_index_gfz.py --download) and the SOLARIS_DB_* env vars for the
-`space_weather` database. Checks that each day's eight ap average to GFZ's daily Ap, which GFZ rounds
+Needs the GFZ file (scripts/build_daily_index_gfz.py --download) and the SWPY_DB_* env vars (~/.research_env) for the
+`swpy_data` database. Checks that each day's eight ap average to GFZ's daily Ap, which GFZ rounds
 half to even (6.5 → 6, 7.5 → 8; checked 2010–2025).
 
     python scripts/build_3h_features.py                  # 2010-05-01 .. 2026-01-04 → $GEOINDEX_DAILY_DATA/features_3h.parquet
@@ -30,7 +30,7 @@ def main() -> int:
     data = default_data_dir()
     gfz = Path(args.gfz) if args.gfz else data / "gfz" / "Kp_ap_Ap_SN_F107_since_1932.txt"
     out = Path(args.out) if args.out else data / "features_3h.parquet"
-    with connect("space_weather") as conn:
+    with connect("swpy_data") as conn:
         df = build_3h_features(gfz, conn, out, args.start, args.end)
     print(f"wrote {out}: {len(df)} bins {df.index.min()} .. {df.index.max()}")
     print("missing bins per column:\n" + df[["ap", "xray_mean_log", "xray_max_log"]].isna().sum().to_string())

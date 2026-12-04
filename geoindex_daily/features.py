@@ -1,13 +1,13 @@
 """Daily feature table for the lead-1 track: Ap and friends plus GOES X-ray and solar wind.
 
 Joins the daily index table (`daily_index.parquet`: Ap, Kp, F10.7, SN, Dst) with two
-daily aggregates computed from the `space_weather` database:
+daily aggregates computed from the `swpy_data` database (time columns are timestamptz, read as UTC):
 
 - GOES XRS-B (0.1–0.8 nm) 1-min flux, all satellites with a good flag: the daily mean and
   the daily maximum, both as log10(W m⁻²). Overlapping satellites agree to a few per cent,
   so they are pooled rather than chosen.
 - OMNI hourly solar wind: daily mean speed, proton density, |B| and Bz (GSM), and the
-  daily minimum Bz. OMNI fill values (9999 km/s, 999.9) are masked before averaging.
+  daily minimum Bz. OMNI fill values are already NULL in the table.
 
 Each aggregate carries its valid-sample count so gaps can be seen; nothing is filled here.
 """
@@ -16,26 +16,26 @@ from pathlib import Path
 import pandas as pd
 
 XRAY_SQL = """
-select datetime::date as date,
-       avg(xrs_b_flux_w_m2) as xray_mean,
-       max(xrs_b_flux_w_m2) as xray_max,
-       count(*)             as n_xray_min
-from goes_xrs
-where coalesce(xrs_b_flag, 0) = 0 and xrs_b_flux_w_m2 > 0
-  and datetime >= %s and datetime < %s
+select (datetime at time zone 'UTC')::date as date,
+       avg(flux_long) as xray_mean,
+       max(flux_long) as xray_max,
+       count(*)       as n_xray_min
+from df_goes_xray
+where coalesce(flag_long, 0) = 0 and flux_long > 0
+  and datetime >= %s::timestamp at time zone 'UTC' and datetime < %s::timestamp at time zone 'UTC'
 group by 1 order by 1
 """
 
 SW_SQL = """
-select datetime::date as date,
-       avg(case when plasma_flow_speed_km_s < 9000 then plasma_flow_speed_km_s end) as sw_v,
-       avg(case when proton_density_n_cm3 < 999 then proton_density_n_cm3 end)       as sw_np,
-       avg(case when b_field_magnitude_avg_nt < 999 then b_field_magnitude_avg_nt end) as sw_bt,
-       avg(case when bz_gsm_nt < 999 then bz_gsm_nt end)                              as sw_bz_mean,
-       min(case when bz_gsm_nt < 999 then bz_gsm_nt end)                              as sw_bz_min,
-       count(case when plasma_flow_speed_km_s < 9000 then 1 end)                      as n_sw_hours
-from omni_low_resolution
-where datetime >= %s and datetime < %s
+select (datetime at time zone 'UTC')::date as date,
+       avg(bulk_speed)     as sw_v,
+       avg(proton_density) as sw_np,
+       avg(bt)             as sw_bt,
+       avg(bz_gsm)         as sw_bz_mean,
+       min(bz_gsm)         as sw_bz_min,
+       count(bulk_speed)   as n_sw_hours
+from df_omni_hourly
+where datetime >= %s::timestamp at time zone 'UTC' and datetime < %s::timestamp at time zone 'UTC'
 group by 1 order by 1
 """
 
@@ -97,13 +97,13 @@ def load_daily_features(path: Path) -> pd.DataFrame:
 
 # ---- 3-hour table (phase l6: the next 24 h of 3-hour ap) -----------------------------------
 XRAY3H_SQL = """
-select date_trunc('day', datetime) + floor(extract(hour from datetime) / 3) * interval '3 hour' as time,
-       avg(xrs_b_flux_w_m2) as xray_mean,
-       max(xrs_b_flux_w_m2) as xray_max,
-       count(*)             as n_xray_min
-from goes_xrs
-where coalesce(xrs_b_flag, 0) = 0 and xrs_b_flux_w_m2 > 0
-  and datetime >= %s and datetime < %s
+select date_bin('3 hours', datetime, timestamptz '2000-01-01 00:00+00') at time zone 'UTC' as time,
+       avg(flux_long) as xray_mean,
+       max(flux_long) as xray_max,
+       count(*)       as n_xray_min
+from df_goes_xray
+where coalesce(flag_long, 0) = 0 and flux_long > 0
+  and datetime >= %s::timestamp at time zone 'UTC' and datetime < %s::timestamp at time zone 'UTC'
 group by 1 order by 1
 """
 

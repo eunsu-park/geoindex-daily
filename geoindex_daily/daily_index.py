@@ -1,6 +1,6 @@
 """Daily index table (Ap, Kp, F10.7, SN, Dst) from the OMNI hourly table.
 
-`space_weather.omni_low_resolution` carries the 3-hourly ap repeated on every hour of
+`swpy_data.df_omni_hourly` (OMNI hourly) carries the 3-hourly ap repeated on every hour of
 its block, and the daily F10.7 / sunspot number repeated on all 24 hours. The mean of
 the 24 hourly ap values is therefore exactly the official daily Ap (mean of the eight
 3-hourly ap values); F10.7 and SN reduce to themselves. Kp is stored ×10 in OMNI and
@@ -33,13 +33,14 @@ def load_hourly_omni(conn, start: str | None = None, end: str | None = None) -> 
     """Hourly OMNI rows (the columns in HOURLY_COLUMNS), fills masked to NaN."""
     where, params = [], []
     if start:
-        where.append("datetime >= %s"); params.append(start)
+        where.append("datetime >= %s::timestamp at time zone 'UTC'"); params.append(start)
     if end:
-        where.append("datetime < %s"); params.append(end)
-    sql = f"select {', '.join(HOURLY_COLUMNS)} from omni_low_resolution"
+        where.append("datetime < %s::timestamp at time zone 'UTC'"); params.append(end)
+    sql = ("select datetime at time zone 'UTC' as datetime, ap as ap_index_nt, kp_x10 as kp_index, "
+           "f107 as f10_7_index_sfu, sunspot_number as sunspot_number_r, dst as dst_index_nt from df_omni_hourly")
     if where:
         sql += " where " + " and ".join(where)
-    sql += " order by datetime"
+    sql += " order by 1"
     cur = conn.cursor()
     cur.execute(sql, params)
     df = pd.DataFrame(cur.fetchall(), columns=HOURLY_COLUMNS)
@@ -84,7 +85,7 @@ def build(out_path: Path | None = None, start: str | None = None, end: str | Non
     from .db import connect
     out_path = Path(out_path) if out_path else default_data_dir() / "daily_index.parquet"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    with connect("space_weather") as conn:
+    with connect("swpy_data") as conn:
         daily = to_daily(load_hourly_omni(conn, start, end))
     daily.to_parquet(out_path)
     return out_path

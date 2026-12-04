@@ -1,6 +1,6 @@
 """Build the daily index table (Ap, Kp, F10.7, SN, Dst) from OMNI hourly → parquet.
 
-Needs the SOLARIS_DB_* env vars and network access to the DB; no NAS mount.
+Needs the SWPY_DB_* env vars (~/.research_env) and network access to the DB; no NAS mount.
 
     python scripts/build_daily_index.py                      # → $GEOINDEX_DAILY_DATA/daily_index.parquet
     python scripts/build_daily_index.py --out /tmp/d.parquet --start 2010-01-01

@@ -5,8 +5,7 @@ Sources (surveyed 2026-09-03):
 1. **27-day outlook inside the weekly PRF** ("Preliminary Report and Forecast of Solar
    Geophysical Data"), every Monday, archived by NCEI 1997–present. The only SWPC daily-Ap
    forecast with a multi-year archive, hence the historical comparator (leads 1–26 d).
-   Acquisition lives in **solaris-data** (`scripts/download_swpc_prf.py`, parser
-   `core/swpc_prf.py`), which mirrors the PDFs and loads `space_weather.swpc_prf_outlook`.
+   Acquisition lives on the data server (SWPy), which loads `swpy_data.swpc_27day_outlook`.
    This repo reads that table: `load_prf_outlook` (and `scripts/load_swpc_prf.py` for the
    local parquet the eval scripts use).
 2. **45-day forecast, JSON, NCEI archive** — daily issuances since 2026-03 only:
@@ -31,7 +30,7 @@ URL_45DAY_JSON = NCEI + "/daily_reports/45_day_forecast/{y:04d}/{m:02d}/45_day_f
 URL_45DAY_TXT = "https://services.swpc.noaa.gov/text/45-day-forecast.txt"
 # Report of Solar-Geophysical Activity: daily, 22:00 UTC, 1966-; carries the 3-day "Predicted Afr/Ap"
 URL_RSGA = NCEI + "/daily_reports/reports_solar_geophysical_activity/{y:04d}/{m:02d}/{y:04d}{m:02d}{d:02d}RSGA.txt"
-PRF_TABLE = "swpc_prf_outlook"
+PRF_TABLE = "swpc_27day_outlook"
 
 
 def _long(issue: pd.Timestamp, rows: list[dict]) -> pd.DataFrame:
@@ -44,13 +43,13 @@ def _long(issue: pd.Timestamp, rows: list[dict]) -> pd.DataFrame:
 # --- PRF 27-day outlook: read the shared table -------------------------------------------
 
 def load_prf_outlook(conn, start: str | None = None, end: str | None = None) -> pd.DataFrame:
-    """`swpc_prf_outlook` rows (issue_date, target_date, lead, f107, ap, kp), issue-date bounded."""
+    """`swpc_27day_outlook` rows (issue_date, target_date, lead, f107, ap, kp), issue-date bounded."""
     where, params = [], []
     if start:
         where.append("issue_date >= %s"); params.append(start)
     if end:
         where.append("issue_date <= %s"); params.append(end)
-    sql = f"select issue_date, target_date, lead, f107, ap, kp from {PRF_TABLE}"
+    sql = f"select issue_date, target_date, target_date - issue_date as lead, f107, ap, kp from {PRF_TABLE}"
     if where:
         sql += " where " + " and ".join(where)
     sql += " order by issue_date, target_date"
