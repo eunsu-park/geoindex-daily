@@ -1,11 +1,12 @@
-"""Per-day image slot table from the `solar_images` catalog tables.
+"""Per-day image slot table from the FITS header tables of the `swpy_header` database.
 
 For every UT day and slot hour (00/06/12/18 by default) and every image source, the
 frame nearest to the slot time within a tolerance is recorded; a slot with no frame
 inside the tolerance is kept with NaN so completeness can be counted. The table is
 long-format (one row per day × slot × source) and is the single place the daily image
 pipeline reads frame paths from. File paths are relative to the archive root
-(`SOLARIS_ARCHIVE_ROOT`), exactly as the catalog stores them.
+(`RESEARCH_ARCHIVE_ROOT`), exactly as the header tables store them. Frame times are naive UTC:
+T_REC for SDO, T_OBS for LASCO.
 
 Sources (catalog query → frames):
     lasco_c2  SOHO/LASCO C2, Orange filter (98 % of C2 frames)
@@ -24,20 +25,24 @@ SLOT_HOURS_4 = (0, 6, 12, 18)
 SLOT_HOURS_2 = (0, 12)
 TARGET_SOURCES = ("lasco_c2", "aia193", "aia211", "hmi_m45")
 SOURCES = {
-    "lasco_c2": "select datetime, file_path from lasco where camera = 'c2' and filter = 'Orange'",
-    "aia193": "select datetime, file_path from sdo where telescope = 'aia' and wavelength = 193 "
-              "and coalesce(quality, 0) = 0",
-    "aia211": "select datetime, file_path from sdo where telescope = 'aia' and wavelength = 211 "
-              "and coalesce(quality, 0) = 0",
-    "hmi_m45": "select datetime, file_path from sdo where telescope = 'hmi' and channel = 'm_45s' "
-               "and coalesce(quality, 0) = 0",
-    "surya": "select datetime, file_path from suryabench",
+    "lasco_c2": "select t_obs at time zone 'UTC' as datetime, file_path from header.lasco_lev05 "
+                "where detector = 'C2' and filter = 'Orange'",
+    "aia193": "select t_rec at time zone 'UTC' as datetime, file_path from header.aia_lev1_euv_12s "
+              "where wavelnth = 193 and coalesce(quality, 0) = 0",
+    "aia211": "select t_rec at time zone 'UTC' as datetime, file_path from header.aia_lev1_euv_12s "
+              "where wavelnth = 211 and coalesce(quality, 0) = 0",
+    "hmi_m45": "select t_rec at time zone 'UTC' as datetime, file_path from header.hmi_m_45s "
+               "where coalesce(quality, 0) = 0",
+    "surya": "select datetime, file_path from suryabench",      # the former catalog; no table in swpy_header
 }
 COLUMNS = ["date", "slot_hour", "source", "datetime", "file_path", "offset_min"]
 
 
 def default_archive_root() -> Path:
-    return Path(os.environ.get("SOLARIS_ARCHIVE_ROOT", Path.home() / "Archive"))
+    root = os.environ.get("RESEARCH_ARCHIVE_ROOT")
+    if not root:
+        raise KeyError("RESEARCH_ARCHIVE_ROOT is not set (source ~/.research_env)")
+    return Path(root)
 
 
 def load_catalog(conn, source: str, naxis: int | None = None) -> pd.DataFrame:
@@ -47,7 +52,7 @@ def load_catalog(conn, source: str, naxis: int | None = None) -> pd.DataFrame:
     cannot pair with a 1024² frame in a running difference).
     """
     cur = conn.cursor()
-    cur.execute(SOURCES[source] + (f" and naxis1 = {int(naxis)}" if naxis else "") + " order by datetime")
+    cur.execute(SOURCES[source] + (f" and naxis1 = {int(naxis)}" if naxis else "") + " order by 1")
     df = pd.DataFrame(cur.fetchall(), columns=["datetime", "file_path"])
     df["datetime"] = pd.to_datetime(df["datetime"])
     return df.sort_values("datetime").reset_index(drop=True)

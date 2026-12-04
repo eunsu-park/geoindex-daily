@@ -2,7 +2,7 @@
 
 Reads `slot_table.parquet`, writes one `.npy` per slot and channel under
 `$GEOINDEX_DAILY_DATA/frames1024/<source>/<YYYY>/<YYYYMMDD_HH>.npy`, plus `calibration.json`
-and `index.parquet`. Needs the archive (SOLARIS_ARCHIVE_ROOT, from `~/.solaris_env`).
+and `index.parquet`. Needs the archive (RESEARCH_ARCHIVE_ROOT, from `~/.research_env`).
 
     # once, with DB access: the previous C2 frame of every slot (running difference)
     python scripts/build_frame_cache.py prev
@@ -62,10 +62,11 @@ def cmd_prev(args, data_dir):
     from geoindex_daily.db import connect
     t = load_slot_table(data_dir / args.table)
     t = t[(t.source == "lasco_c2") & t.file_path.notna()]
-    with connect("solar_images") as conn:
+    with connect("swpy_header") as conn:
         cur = conn.cursor()
-        cur.execute("select datetime, file_path from lasco where camera='c2' and filter='Orange'"
-                    + (f" and naxis1 = {int(args.naxis)}" if args.naxis else "") + " order by datetime")
+        cur.execute("select t_obs at time zone 'UTC', file_path from header.lasco_lev05 "
+                    "where detector = 'C2' and filter = 'Orange'"
+                    + (f" and naxis1 = {int(args.naxis)}" if args.naxis else "") + " order by 1")
         cat = pd.DataFrame(cur.fetchall(), columns=["datetime", "file_path"])
     cat["datetime"] = pd.to_datetime(cat["datetime"])
     times = cat["datetime"].to_numpy()

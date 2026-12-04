@@ -1,6 +1,6 @@
 """Build the per-day image slot table (nearest frame per day × slot × source) → parquet.
 
-Needs the SOLARIS_DB_* env vars; the NAS mount only with --check-files.
+Needs the SWPY_DB_* env vars (~/.research_env); the NAS mount only with --check-files.
 
     python scripts/build_slot_table.py                        # → $GEOINDEX_DAILY_DATA/slot_table.parquet
     python scripts/build_slot_table.py --tol-min 180 --check-files
@@ -57,7 +57,7 @@ def main() -> int:
     p.add_argument("--end", default=None, help="YYYY-MM-DD inclusive (default: yesterday)")
     p.add_argument("--tol-min", type=float, default=180.0, help="max |frame − slot| in minutes")
     p.add_argument("--check-files", action="store_true", help="stat every selected frame on the NAS")
-    p.add_argument("--sources", nargs="*", default=None, help="subset of the catalog sources (default: all)")
+    p.add_argument("--sources", nargs="*", default=None, help="subset of the catalog sources (default: the four image sources)")
     p.add_argument("--slot-hours", nargs="*", type=int, default=None, help="slot hours (default: 0 6 12 18)")
     p.add_argument("--require-prev", nargs=2, type=float, default=None, metavar=("LO", "HI"),
                    help="LASCO C2: only frames with an earlier frame LO–HI min before (running difference)")
@@ -66,9 +66,9 @@ def main() -> int:
 
     end = args.end or (date.today() - timedelta(days=1)).isoformat()
     out = Path(args.out) if args.out else default_data_dir() / "slot_table.parquet"
-    with connect("solar_images") as conn:
+    with connect("swpy_header") as conn:
         hours = tuple(args.slot_hours) if args.slot_hours else SLOT_HOURS_4
-        table = build_slot_table(conn, args.start, end, hours, args.tol_min, tuple(args.sources or SOURCES),
+        table = build_slot_table(conn, args.start, end, hours, args.tol_min, tuple(args.sources or TARGET_SOURCES),
                                  args.require_prev, args.naxis)
     if args.check_files:
         table["exists"] = check_files(table)
