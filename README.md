@@ -21,12 +21,12 @@ configs/ap.yaml            index, window lengths, rotation period, storm thresho
 configs/ap_1985.yaml       the same contract on the GFZ daily table, train 1985–2019
 configs/ap_lead1.yaml      lead-1 track: features, lengths, slots, image channels, splits A / B, model settings
 geoindex_daily/
-  db.py                    read-only connection to the shared PostgreSQL (SOLARIS_DB_* env)
+  db.py                    read-only connection to the data server's databases (SWPY_DB_* env)
   daily_index.py           OMNI hourly → daily Ap/Kp/F10.7/SN/Dst table (parquet)
   baselines.py             climatology, persistence, 27-day recurrence (honest for h > 27)
   metrics.py               MAE, RMSE, log-MAE, corr, storm POD/FAR/CSI
   windows.py               (30-day input, 60-day target) samples and date splits
-  swpc.py                  SWPC 45-day parsers; reader for the PRF outlook table loaded by solaris-data
+  swpc.py                  SWPC 45-day parsers; reader for the 27-day outlook table (swpy_data)
   encoders/moment.py       MOMENT (frozen embedding / forecasting head) over 30-day windows
   encoders/surya.py        frozen Surya over SuryaBench (t-60, t) pairs → mean / first / G×G grid embeddings
   features.py              lead-1 daily features (Ap, XRS-B mean/max, OMNI daily solar wind)
@@ -76,7 +76,7 @@ channel ablation.
 
 ```bash
 conda activate geoindex-daily      # requirements.txt: torch, momentfm, transformers, requests, pypdf, ...
-source ~/.solaris_env              # SOLARIS_DB_HOST/PORT/USER/PASSWORD for this device
+source ~/.research_env             # SWPY_DB_HOST/PORT/USER/PASSWORD (read-only), RESEARCH_ARCHIVE_ROOT
 export GEOINDEX_DAILY_DATA=~/Projects/GeoIndex/daily   # default (NAS share); heavy caches such as
                                                         # Surya tokens / LoRA runs use the local
                                                         # ~/Caches/GeoIndex/daily (see scripts/lora_queue.sh)
