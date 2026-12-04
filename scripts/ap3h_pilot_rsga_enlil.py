@@ -15,7 +15,6 @@ full model (--L):
 import argparse
 import glob
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -24,25 +23,22 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from geoindex_daily.daily_index import default_data_dir  # noqa: E402
+from geoindex_daily.db import connect  # noqa: E402
 from geoindex_daily.lead1 import block_bootstrap_diff  # noqa: E402
 
 STORM_AP = 48.0
 
 
-def enlil_runs(raw_dir: Path) -> pd.DataFrame:
-    """Every ENLIL run with an Earth arrival in the DONKI CME files: completion time, arrival time, Kp estimate."""
-    rows = []
-    for f in sorted(raw_dir.glob("*.json")):
-        for e in json.loads(f.read_text() or "[]"):
-            for a in e.get("cmeAnalyses") or []:
-                for x in a.get("enlilList") or []:
-                    if x.get("estimatedShockArrivalTime") and x.get("modelCompletionTime") and x.get("isEarthGB"):
-                        kp = [x.get(k) for k in ("kp_90", "kp_135", "kp_180") if x.get(k) is not None]
-                        rows.append({"cme": e["activityID"],
-                                     "done": pd.to_datetime(x["modelCompletionTime"], utc=True).tz_localize(None),
-                                     "arrival": pd.to_datetime(x["estimatedShockArrivalTime"], utc=True).tz_localize(None),
-                                     "kp_max": max(kp) if kp else np.nan})
-    return pd.DataFrame(rows).drop_duplicates()
+def enlil_runs() -> pd.DataFrame:
+    """Every ENLIL run with an Earth arrival in `swpy_data.donki_cme_enlil`: completion time, arrival time, Kp estimate."""
+    with connect("swpy_data") as conn:
+        cur = conn.cursor()
+        cur.execute("select activity_id, model_completion_time at time zone 'UTC', "
+                    "estimated_shock_arrival at time zone 'UTC', greatest(kp_90, kp_135, kp_180) from donki_cme_enlil "
+                    "where estimated_shock_arrival is not null and model_completion_time is not null and is_earth_gb")
+        runs = pd.DataFrame(cur.fetchall(), columns=["cme", "done", "arrival", "kp_max"])
+    runs["kp_max"] = runs["kp_max"].astype(float)
+    return runs.drop_duplicates()
 
 
 def main() -> int:
@@ -59,10 +55,7 @@ def main() -> int:
     dates, y = pd.DatetimeIndex(z[0]["dates"]), np.round(z[0]["y"], 6)
     pt = np.mean([np.expm1(x["mu"]) for x in z], axis=0)
     rsga = pd.read_parquet(data / "swpc" / "rsga_ap.parquet")
-    root = os.environ.get("SOLARIS_ARCHIVE_ROOT")
-    if not root:
-        raise SystemExit("SOLARIS_ARCHIVE_ROOT is not set (source ~/.solaris_env)")
-    runs = enlil_runs(Path(root) / "space_weather" / "ccmc" / "donki_cme")
+    runs = enlil_runs()
     issue = dates + pd.Timedelta(days=1)                                      # 00 UT of t + 1
     years = dates.year
 

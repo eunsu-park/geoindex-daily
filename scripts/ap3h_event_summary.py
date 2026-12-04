@@ -14,7 +14,6 @@ Reads <dir>/event_list_input.txt (event id, window start, end, main shock) and <
     python scripts/ap3h_event_summary.py --dir ~/Projects/GeoIndex/daily/physical_analysis
 """
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -41,7 +40,7 @@ def main() -> int:
     ev["shock"] = pd.to_datetime(ev.shock)
     ips = pd.read_parquet(data / "events" / "donki_ips_earth.parquet")
     cme = pd.read_parquet(data / "events" / "donki_cme.parquet").set_index("cme_id")
-    runs = enlil_runs(Path(os.environ["SOLARIS_ARCHIVE_ROOT"]) / "space_weather" / "ccmc" / "donki_cme")
+    runs = enlil_runs()
     f3 = pd.read_parquet(data / "features_3h.parquet")["ap"]
 
     t1, mets = [], []

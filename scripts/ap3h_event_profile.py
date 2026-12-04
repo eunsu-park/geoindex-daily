@@ -18,7 +18,6 @@ the window and over the storm interval.
 """
 import argparse
 import glob
-import os
 import sys
 from pathlib import Path
 
@@ -87,19 +86,18 @@ def main() -> int:
     t0, t1 = pd.Timestamp(args.start), pd.Timestamp(args.end)
     args.out.mkdir(parents=True, exist_ok=True)
 
-    with connect("space_weather") as c:
+    with connect("swpy_data") as c:
         cur = c.cursor()
-        cur.execute("""select datetime, case when plasma_flow_speed_km_s < 9000 then plasma_flow_speed_km_s end,
-                       case when proton_density_n_cm3 < 999 then proton_density_n_cm3 end,
-                       case when bz_gsm_nt < 999 then bz_gsm_nt end, case when dst_index_nt < 99999 then dst_index_nt end
-                       from omni_low_resolution where datetime >= %s and datetime < %s order by 1""", (t0, t1))
+        cur.execute("""select datetime at time zone 'UTC', bulk_speed, proton_density, bz_gsm, dst from df_omni_hourly
+                       where datetime >= %s::timestamp at time zone 'UTC' and datetime < %s::timestamp at time zone 'UTC'
+                       order by 1""", (t0, t1))
         om = pd.DataFrame(cur.fetchall(), columns=["t", "v", "n", "bz", "dst"]).set_index("t").astype(float)
     ap = pd.read_parquet(data / "features_3h.parquet")["ap"].loc[t0: t1 - pd.Timedelta(hours=3)]
     cme = pd.read_parquet(data / "events" / "donki_cme.parquet")
     cme = cme[cme.earth_directed & cme.cme_start_time.between(t0 - pd.Timedelta(days=args.cme_lookback), t1)]
     ips = pd.read_parquet(data / "events" / "donki_ips_earth.parquet")
     ips = ips[ips.shock_time.between(t0, t1)]
-    runs = enlil_runs(Path(os.environ["SOLARIS_ARCHIVE_ROOT"]) / "space_weather" / "ccmc" / "donki_cme")
+    runs = enlil_runs()
     runs = runs[runs.cme.isin(cme.cme_id) & runs.arrival.between(t0 - pd.Timedelta(days=1), t1)]
 
     fc = {}

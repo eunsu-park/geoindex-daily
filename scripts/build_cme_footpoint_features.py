@@ -28,9 +28,6 @@ compares a sample of dates with the package. Encoded as sin φ_fp, cos φ_fp (ra
     python scripts/build_cme_footpoint_features.py            # → $GEOINDEX_DAILY_DATA/events/ap3h_cme_footpoint.parquet
 """
 import argparse
-import glob
-import json
-import os
 import sys
 from pathlib import Path
 
@@ -39,6 +36,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from geoindex_daily.daily_index import default_data_dir  # noqa: E402
+from geoindex_daily.db import connect  # noqa: E402
 
 WINDOW = pd.Timedelta(days=5)
 SLOTS = 3
@@ -62,19 +60,15 @@ def footpoint_longitudes(times: pd.DatetimeIndex, speeds=SPEEDS) -> pd.DataFrame
     return pd.DataFrame(out, index=times)
 
 
-def load_donki(raw: Path) -> pd.DataFrame:
-    """One row per (CME, analysis): start, analysis submission, speed / lat / lon (None where missing)."""
-    rows = []
-    for f in sorted(glob.glob(str(raw / "*.json"))):
-        for e in json.loads(Path(f).read_text() or "[]"):
-            start = pd.to_datetime(e["startTime"], utc=True).tz_localize(None)
-            for a in e.get("cmeAnalyses") or [None]:
-                a = a or {}
-                sub = a.get("submissionTime")
-                rows.append({"cme_id": e["activityID"], "start": start,
-                             "submitted": pd.to_datetime(sub, utc=True).tz_localize(None) if sub else pd.NaT,
-                             "speed": a.get("speed"), "lat": a.get("latitude"), "lon": a.get("longitude")})
-    d = pd.DataFrame(rows).drop_duplicates()
+def load_donki() -> pd.DataFrame:
+    """One row per (CME, analysis) of `swpy_data.donki_cme` / `donki_cme_analysis`: start, analysis submission,
+    speed / lat / lon (missing where the analysis lacks them; one empty row for a CME without analyses)."""
+    with connect("swpy_data") as conn:
+        cur = conn.cursor()
+        cur.execute("select c.activity_id, c.start_time at time zone 'UTC', a.submission_time at time zone 'UTC', "
+                    "a.speed, a.latitude, a.longitude from donki_cme c left join donki_cme_analysis a using (activity_id)")
+        d = pd.DataFrame(cur.fetchall(), columns=["cme_id", "start", "submitted", "speed", "lat", "lon"]).drop_duplicates()
+    d["submitted"] = pd.to_datetime(d["submitted"])
     d["complete"] = d[["speed", "lat", "lon"]].notna().all(axis=1) & d.submitted.notna()
     return d.sort_values(["start", "submitted"]).reset_index(drop=True)
 
@@ -104,10 +98,7 @@ def main() -> int:
     p.add_argument("--end", default="2025-12-31")
     p.add_argument("--out", type=Path, default=None)
     args = p.parse_args()
-    root = os.environ.get("SOLARIS_ARCHIVE_ROOT")
-    if not root:
-        raise SystemExit("SOLARIS_ARCHIVE_ROOT is not set (source ~/.solaris_env)")
-    d = load_donki(Path(root) / "space_weather" / "ccmc" / "donki_cme")
+    d = load_donki()
     days = pd.date_range(args.start, args.end, freq="D")
     issue = days + pd.Timedelta(days=1)
     rows = []
