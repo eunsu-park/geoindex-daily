@@ -1,0 +1,6 @@
+# <tag> <split> <L> <arguments>; seeds 0 1 2. Storm-triggered work order 2026-12-03, Gate B pilot (L = 4, 24 h, fp16,
+# gradient checkpointing), models with solar wind group C: G1 (all origins), then S2 (G1 fine-tuned on the triggered
+# origins) and S3 (triggered origins from scratch). Split A; G1 draws 6,000 training origins per epoch.
+g1 A 4 --script storm3h_train.py --sw C --grad-checkpoint --epoch-samples 6000
+s2 A 4 --script storm3h_train.py --sw C --origins storm --init-tag g1 --lr 3e-5 --grad-checkpoint
+s3 A 4 --script storm3h_train.py --sw C --origins storm --grad-checkpoint

@@ -1,0 +1,18 @@
+# <tag> <split> <L> <arguments>; seeds 0 1 2. Storm-triggered work order 2026-12-03, Gate B: the models with solar wind group C (G1, S2, S3)
+# in the five storm-blocked folds of 2010-2021 (split cv<k>: validation = fold k, training purged around it; no test
+# predictions). Each fold has its own base model, so a fine-tuned model is never validated on years its base saw.
+g1c0 cv0 4 --script storm3h_train.py --sw C --grad-checkpoint --epoch-samples 6000
+s2c0 cv0 4 --script storm3h_train.py --sw C --origins storm --init-tag g1c0 --lr 3e-5 --grad-checkpoint
+s3c0 cv0 4 --script storm3h_train.py --sw C --origins storm --grad-checkpoint
+g1c1 cv1 4 --script storm3h_train.py --sw C --grad-checkpoint --epoch-samples 6000
+s2c1 cv1 4 --script storm3h_train.py --sw C --origins storm --init-tag g1c1 --lr 3e-5 --grad-checkpoint
+s3c1 cv1 4 --script storm3h_train.py --sw C --origins storm --grad-checkpoint
+g1c2 cv2 4 --script storm3h_train.py --sw C --grad-checkpoint --epoch-samples 6000
+s2c2 cv2 4 --script storm3h_train.py --sw C --origins storm --init-tag g1c2 --lr 3e-5 --grad-checkpoint
+s3c2 cv2 4 --script storm3h_train.py --sw C --origins storm --grad-checkpoint
+g1c3 cv3 4 --script storm3h_train.py --sw C --grad-checkpoint --epoch-samples 6000
+s2c3 cv3 4 --script storm3h_train.py --sw C --origins storm --init-tag g1c3 --lr 3e-5 --grad-checkpoint
+s3c3 cv3 4 --script storm3h_train.py --sw C --origins storm --grad-checkpoint
+g1c4 cv4 4 --script storm3h_train.py --sw C --grad-checkpoint --epoch-samples 6000
+s2c4 cv4 4 --script storm3h_train.py --sw C --origins storm --init-tag g1c4 --lr 3e-5 --grad-checkpoint
+s3c4 cv4 4 --script storm3h_train.py --sw C --origins storm --grad-checkpoint

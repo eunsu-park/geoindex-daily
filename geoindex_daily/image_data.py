@@ -73,3 +73,30 @@ class TwoCadenceDataset(Dataset):
     def __getitem__(self, i):
         img, ts, y = self.sdo[i]
         return img, self.lasco[i][0], ts, y
+
+
+class IssueTimeFrames(Dataset):
+    """uint8 (C, n, size, size): the `n` slots strictly before each issue time (storm.image_slot_times).
+
+    `fill` (optional, index = slot time, value = source slot time or NaT) redirects a slot to the cached frame of
+    another slot; NaT gives a neutral frame (`neutral`, the uint8 value of a zero running difference).
+    """
+
+    def __init__(self, cache_dir: Path, issue_times, n: int, step_hours: int, channels, fill: pd.Series = None,
+                 neutral: int = 127, size: int = 1024):
+        self.cache_dir, self.times = Path(cache_dir), pd.DatetimeIndex(issue_times)
+        self.n, self.step, self.channels = n, step_hours, tuple(channels)
+        self.fill, self.neutral, self.size = fill, neutral, size
+
+    def __len__(self):
+        return len(self.times)
+
+    def __getitem__(self, i):
+        from .storm import image_slot_times
+        slots = image_slot_times(self.times[i], self.n, self.step)
+        img = np.empty((len(self.channels), self.n, self.size, self.size), np.uint8)
+        for f, s in enumerate(slots):
+            src = s if self.fill is None else self.fill[s]
+            for c, ch in enumerate(self.channels):
+                img[c, f] = self.neutral if pd.isna(src) else np.load(cache_path(self.cache_dir, ch, src))
+        return torch.from_numpy(img)

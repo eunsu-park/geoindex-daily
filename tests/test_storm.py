@@ -87,3 +87,20 @@ def test_cv_folds_keep_years_whole_and_the_purge_separates_windows():
         gap = np.abs(t[tr].to_numpy()[:, None] - t[fold == k].to_numpy()[None, ::8]).min()
         assert gap >= np.timedelta64(168, "h")                        # every 8th validation origin sampled
         assert tr.sum() > 0.9 * ((fold >= 0) & (fold != k)).sum()
+
+
+def test_issue_time_frames_reads_the_slots_before_t_and_follows_the_fill_table(tmp_path):
+    from geoindex_daily.frames import cache_path
+    from geoindex_daily.image_data import IssueTimeFrames
+    grid = pd.date_range("2020-01-01", periods=12, freq="2h")
+    for i, s in enumerate(grid):
+        if i != 5:                                 # slot 5 has no frame of its own
+            p = cache_path(tmp_path, "c", s)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            np.save(p, np.full((4, 4), i, np.uint8))
+    fill = pd.Series(grid, index=grid)
+    fill.iloc[5] = grid[4]                         # earlier slot
+    fill.iloc[7] = pd.NaT                          # neutral
+    x = IssueTimeFrames(tmp_path, [grid[8] + pd.Timedelta(hours=1)], 5, 2, ("c",), fill=fill, size=4)[0]
+    assert x.shape == (1, 5, 4, 4)
+    assert [int(v) for v in x[0, :, 0, 0]] == [4, 4, 6, 127, 8]      # slots 4, 5 → 4, 6, 7 → neutral, 8
