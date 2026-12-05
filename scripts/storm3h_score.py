@@ -1,7 +1,7 @@
 """Score the storm-triggered pilot (scripts/storm3h_train.py runs): seed ensembles, paired differences, lead bins.
 
 Reads <dir>/<tag>_preds_A_*_sel<sel>_L4_s{0,1,2}.npz from the given folders. Per model: the three seeds and their
-ensemble (mean of the seeds' point forecasts expm1(mu)) on the test set, 3-hour MAE and CC over the triggered origins
+ensemble (mean of the seeds' point forecasts, expm1(mu) capped at ap = 400, the rule fixed on 2026-12-05) on the test set, 3-hour MAE and CC over the triggered origins
 (and over all origins for the all-origin models), per lead bin, and the mean 68 / 95 % coverage of the seeds.
 Persistence (every target bin = the trigger bin's ap) is the reference on the same origins. Paired differences of the
 ensembles on the triggered origins come with a 95 % interval from a bootstrap over storm episodes (origins of one
@@ -23,6 +23,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from geoindex_daily.daily_index import default_data_dir  # noqa: E402
+from geoindex_daily.storm import AP_MAX  # noqa: E402
 
 MODELS = [("G0", "g0", "all"), ("G0 (storm-selected)", "g0", "storm"), ("S0", "s0", "storm"), ("S1", "s1", "storm"),
           ("G1", "g1", "all"), ("G1 (storm-selected)", "g1", "storm"), ("S2", "s2", "storm"), ("S3", "s3", "storm")]
@@ -63,7 +64,8 @@ def main() -> int:
                          "storm_cc_3h": np.corrcoef(np.repeat(trig_ap, y.shape[1]), y.ravel())[0, 1],
                          **{f"storm_mae_bin{h + 1}": err["persistence"][:, h].mean() for h in range(y.shape[1])}})
         assert (t == cohort).all(), f"{name}: another triggered cohort"
-        ps = np.stack([np.expm1(s["mu"][g]) for s in seeds])
+        raw = np.stack([np.expm1(s["mu"][g]) for s in seeds])
+        ps = np.minimum(raw, AP_MAX)
         ens = ps.mean(0)
         err[name] = np.abs(ens - y)
         single = np.abs(ps - y).mean(axis=(1, 2))
@@ -72,13 +74,14 @@ def main() -> int:
                "storm_cc_3h": np.corrcoef(ens.ravel(), y.ravel())[0, 1],
                "storm_mae_seed_mean": single.mean(), "storm_mae_seed_sd": single.std(ddof=1),
                "storm_mae_seeds": " / ".join(f"{v:.2f}" for v in single),
-               "storm_bias": (ens - y).mean(),
+               "storm_bias": (ens - y).mean(), "storm_mae_3h_uncapped": np.abs(raw.mean(0) - y).mean(),
+               "n_forecasts_above_cap": int((raw > AP_MAX).sum()),
                "storm_cover68": np.mean([(np.abs(ly - s["mu"][g]) <= s["sigma"][g]).mean() for s in seeds]),
                "storm_cover95": np.mean([(np.abs(ly - s["mu"][g]) <= 1.96 * s["sigma"][g]).mean() for s in seeds]),
                **{f"storm_mae_bin{h + 1}": err[name][:, h].mean() for h in range(y.shape[1])}}
         if tag in ("g0", "g1"):
             ya = seeds[0]["y"]
-            ea = np.stack([np.expm1(s["mu"]) for s in seeds]).mean(0)
+            ea = np.minimum(np.stack([np.expm1(s["mu"]) for s in seeds]), AP_MAX).mean(0)
             row.update({"n_all": len(ya), "all_mae_3h": np.abs(ea - ya).mean(), "all_cc_3h": np.corrcoef(ea.ravel(), ya.ravel())[0, 1]})
         row["_single"] = single
         rows.append(row)

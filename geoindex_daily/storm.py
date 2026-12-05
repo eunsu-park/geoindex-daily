@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 THRESHOLD = 48.0
+AP_MAX = 400.0                                           # the largest value the 3-hour ap index takes; point forecasts are capped here
 BIN = pd.Timedelta(hours=3)
 SLOTS_PER_BIN = 36                                       # 5-minute slots in a 3-hour bin
 # name → (df_omni_1min column, unit, frame); the seven variables of the work order (SW-D); SW-C leaves out bx_gse

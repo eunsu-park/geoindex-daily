@@ -8,7 +8,9 @@ Dataset: scripts/build_storm_dataset.py ($GEOINDEX_DAILY_DATA/storm_trigger/stor
   as log10; a bin below the coverage rule is set to the training mean (0 after standardisation) with mask 0;
 * images (--model full): the 4 L SDO slots and 12 L LASCO running-difference slots strictly before t
   (IssueTimeFrames; LASCO through storm3h_lasco_fill.parquet);
-* target: log1p ap of the H bins from t. Gaussian head and loss as in ap3h_train.py.
+* target: log1p ap of the H bins from t. Gaussian head and loss as in ap3h_train.py. Point forecasts are capped at
+  ap = 400, the index's largest value (rule fixed 2026-12-05 after the pilot's solar wind models forecast up to 5,258):
+  in the validation MAE that selects checkpoints and in the scores; the saved mu is the raw output.
 
 Models of the work order: G0 `--origins all`; G1 `--origins all --sw C`; S1 / S3 `--origins storm [--sw C]`;
 S0 / S2 the same with `--init-tag <G0 or G1 tag>` (fine-tune that tag's checkpoint of the same split and seed in
@@ -53,7 +55,7 @@ from geoindex_daily.daily_index import default_data_dir  # noqa: E402
 from geoindex_daily.image_data import IssueTimeFrames  # noqa: E402
 from geoindex_daily.models.image_fusion import ImageFusion  # noqa: E402
 from geoindex_daily.models.ts_cnn import default_device  # noqa: E402
-from geoindex_daily.storm import SW_C, cv_train_mask  # noqa: E402
+from geoindex_daily.storm import AP_MAX, SW_C, cv_train_mask  # noqa: E402
 
 BASE_COLS = ["ap_t", "xray_mean_log", "xray_max_log"]
 SW_GROUPS = {"none": [], "A": ["vsw", "np", "tp"], "B": ["by_gsm", "bz_gsm", "f"], "C": SW_C, "D": SW_C + ["bx_gse"]}
@@ -270,7 +272,7 @@ def main() -> int:
                     tot += loss.item() * len(yb); n += len(yb)
                 v = {"all": np.nan, "storm": np.nan}
                 if dl_va is not None:
-                    err = np.abs(np.expm1(run_eval(dl_va)[0]) - y_va)
+                    err = np.abs(np.minimum(np.expm1(run_eval(dl_va)[0]), AP_MAX) - y_va)
                     v = {"all": float(err.mean()) if args.origins == "all" else np.nan,
                          "storm": float(err[vtrig].mean()) if vtrig.any() else np.nan}
                 log.writerow([ep, tot / max(n, 1), v["all"], v["storm"], round(time.time() - t0)]); logf.flush()
@@ -302,13 +304,14 @@ def main() -> int:
                     m = sets[s]
                     mu, sigma = run_eval(loader(m))
                     y = np.round(np.expm1(Y[m]))
+                    mu_c = np.minimum(mu, np.log1p(AP_MAX))             # capped point forecast for the scores
                     res.update({f"t_{s}": t[m].to_numpy(), f"trig_{s}": trig[m], f"y_{s}": y, f"mu_{s}": mu, f"sigma_{s}": sigma})
                     row[f"n_{s}"], row[f"n_{s}_storm"] = int(m.sum()), int(trig[m].sum())
                     if args.origins == "all":
-                        row.update({f"{s}_{k}": val for k, val in scores(y, mu, sigma).items() if not k.startswith("mae_h")})
+                        row.update({f"{s}_{k}": val for k, val in scores(y, mu_c, sigma).items() if not k.startswith("mae_h")})
                     if trig[m].any():
                         g = trig[m]
-                        row.update({f"{s}_storm_{k}": val for k, val in scores(y[g], mu[g], sigma[g]).items()
+                        row.update({f"{s}_storm_{k}": val for k, val in scores(y[g], mu_c[g], sigma[g]).items()
                                     if not k.startswith("mae_h")})
                 np.savez(out / f"{args.tag}_preds_{tag0}_sel{sel}_L{L}_s{seed}.npz", **res)
                 sfile = out / f"{args.tag}_scores.csv"
