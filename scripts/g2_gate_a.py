@@ -88,19 +88,23 @@ def main() -> int:
           bool(m.split_ep.notna().all() and (m.split == m.split_ep).all()), f"{len(m)} triggered issues")
 
     # ---- match to the pilot that W49 scored --------------------------------------------------------
+    n_all = n_trig = 0
     for g in ("g0", "g1"):
-        for f in sorted((data / "storm3h" / f"pilot-{g}").glob(f"{g}_preds_*.npz")):
+        for f in sorted((data / "storm3h" / f"pilot-{g}").glob("*_preds_*.npz")):
             z = np.load(f, allow_pickle=False)
-            for s, key in (("val", "val"), ("test", "test")):
-                cs = c[c.split == s]
-                ok = (len(z[f"t_{key}"]) == len(cs) and (pd.DatetimeIndex(z[f"t_{key}"]) == pd.DatetimeIndex(cs.issue_time)).all()
-                      and (z[f"trig_{key}"] == cs.triggered.to_numpy()).all())
+            storm_only = "_storm_" in f.name                 # S0-S3 store the triggered issues only
+            n_trig += storm_only
+            n_all += not storm_only
+            for s in ("val", "test"):
+                cs = c[(c.split == s) & (c.triggered | (not storm_only))]
+                ok = (len(z[f"t_{s}"]) == len(cs) and (pd.DatetimeIndex(z[f"t_{s}"]) == pd.DatetimeIndex(cs.issue_time)).all()
+                      and (z[f"trig_{s}"] == cs.triggered.to_numpy()).all())
                 if not ok:
-                    check(f"pilot {f.name} {s}: times and trigger flags = manifest", False, f"{len(z[f't_{key}'])} rows")
-    n_npz = sum(1 for g in ("g0", "g1") for _ in (data / "storm3h" / f"pilot-{g}").glob(f"{g}_preds_*.npz"))
+                    check(f"pilot {f.name} {s}: times and trigger flags = manifest", False, f"{len(z[f't_{s}'])} rows")
     if not any(r["check"].startswith("pilot ") and r["result"] == "FAIL" for r in checks):
-        check("pilot val / test issue times and trigger flags = manifest (all npz files)", n_npz > 0,
-              f"{n_npz} files; train is not stored in the npz and is reconciled through the manifest only")
+        check("pilot val / test issue times and trigger flags = manifest (all npz files)", n_all + n_trig > 0,
+              f"{n_all} G0 / G1 files (all issues) and {n_trig} S0-S3 files (triggered issues); train is not stored "
+              "in the npz and is reconciled through the manifest only")
 
     # ---- targets, trigger, windows ---------------------------------------------------------------
     idx = feat.index
@@ -129,7 +133,7 @@ def main() -> int:
           bool(np.isclose(c.trigger_ap, ap[pos - 1]).all() and (c.triggered == (np.round(c.trigger_ap) >= 48)).all()), "")
     n_bad = 0
     for g in ("g0", "g1"):
-        for f in sorted((data / "storm3h" / f"pilot-{g}").glob(f"{g}_preds_*.npz")):
+        for f in sorted((data / "storm3h" / f"pilot-{g}").glob("*_preds_*.npz")):
             z = np.load(f, allow_pickle=False)
             for s in ("val", "test"):
                 p = idx.get_indexer(pd.DatetimeIndex(z[f"t_{s}"]))
@@ -146,8 +150,12 @@ def main() -> int:
     ft.reset_index().to_csv(out / "gate_a_first_trigger.csv", index=False)
     check("first_trigger flag = first triggered issue of the episode within the cohort", bool(ft.agree.all()),
           f"disagree in {int((~ft.agree).sum())} of {len(ft)} episodes "
-          f"(test {int((~ft.agree & (ft.split == 'test')).sum())}): the flagged issue was dropped by the image filter; "
-          f"W50 took the first issue in the cohort (min), so its anchors are unaffected")
+          f"(test {int((~ft.agree & (ft.split == 'test')).sum())}): the flagged issue was dropped by the image filter")
+    w50 = pd.read_csv(data / "storm3h" / "event_profiles_w49" / "03b_episode_peak_eligibility.csv", parse_dates=["t0"])
+    fc = first_cohort[ft.split == "test"]
+    same = w50.set_index("episode").t0.reindex(fc.index) == fc
+    check("W50 first issues of the 114 test episodes (03b) = first triggered issue in the cohort",
+          len(w50) == len(fc) and bool(same.all()), f"{int(same.sum())} of {len(fc)} equal; W50 rows {len(w50)}")
     sel = pd.read_csv(data / "storm3h" / "event_profiles_w49" / "01_selected_events.csv", parse_dates=["t0"])
     ci = c.set_index("issue_time")
     rows = []
@@ -175,7 +183,8 @@ def main() -> int:
         "g1_sw3h_last_bin_ok": c.sw_last_bin_ok, "g1_lasco2h_own": c.lasco_own.astype(int),
         "g1_lasco2h_earlier": c.lasco_earlier.astype(int), "g1_lasco2h_neutral": c.lasco_neutral.astype(int)})
     check("hourly window: 96 slots [t-96h, t), last slot ends at t, aligned to the 3-hour grid (3 slots a bin)",
-          bool((r.hourly_first_slot_start_utc == r.hist3h_first_bin_start_utc).all()), "")
+          bool((r.hourly_first_slot_start_utc == r.hist3h_first_bin_start_utc).all()),
+          "by construction (timestamps written, not measured); hourly coverage is Gates B / C")
     check("all cohort issues kept (no row dropped)", len(r) == sum(v[0] for v in FROZEN.values()), f"{len(r)} rows")
     r.to_csv(out / "05_issue_manifest_reconciliation.csv", index=False, float_format="%.4f")
 
