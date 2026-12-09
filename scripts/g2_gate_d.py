@@ -55,9 +55,9 @@ def main() -> int:
     c = pd.read_parquet(data / "storm_trigger" / "storm3h_issue_times.parquet")
     c = c[c.use_24]
     t = pd.DatetimeIndex(c.issue_time)
-    sdo_slots = pd.DatetimeIndex(np.unique((t.floor("6h").values[:, None]
+    last = (t - pd.Timedelta(1, "us")).floor("6h")                    # storm.image_slot_times: slots strictly before t
+    sdo_slots = pd.DatetimeIndex(np.unique((last.values[:, None]
                                             - (np.arange(16) * 6).astype("timedelta64[h]")[None]).ravel()))
-    sdo_slots = sdo_slots[sdo_slots < t.max()]
     have = {ch: int(sum(cache_path(cache, ch, s).exists() for s in sdo_slots)) for ch in SDO}
     gc = json.loads((out / "gate_c_summary.json").read_text())
     reuse = gc["frame_reuse_by_rule"]
