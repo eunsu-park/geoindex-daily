@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from geoindex_daily.daily_index import default_data_dir  # noqa: E402
 from geoindex_daily.db import connect  # noqa: E402
-from geoindex_daily.frames import cache_path, lasco_running_difference, load_calibration, load_frame  # noqa: E402
+from geoindex_daily.frames import cache_path, lasco_running_difference, load_frame  # noqa: E402
 
 MIB = 1 << 20
 NPY = 1024 * 1024 + 128                                       # one uint8 1024^2 .npy file
@@ -42,12 +42,13 @@ def main() -> int:
     p.add_argument("--n-read", type=int, default=200)
     p.add_argument("--n-compress", type=int, default=60)
     p.add_argument("--n-prep", type=int, default=30)
+    p.add_argument("--seed", type=int, default=0, help="a new seed draws files not read before (cold NAS reads)")
     args = p.parse_args()
     data = default_data_dir()
     out = data / "storm3h" / "g2_data_preflight_20261208"
     cache = Path.home() / "Projects" / "GeoIndex" / "remote-packs" / "lead1-w41" / "frames1024"   # G1's frame cache of record
     root = Path(os.environ["RESEARCH_ARCHIVE_ROOT"])
-    rng = np.random.default_rng(0)
+    rng = np.random.default_rng(args.seed)
     res = {}
 
     # ---- unique frames against duplicated windows -----------------------------------------------------
@@ -96,7 +97,7 @@ def main() -> int:
         np.load(f)
     dt = time.perf_counter() - t0
     res["nas_random_read"] = {"files": len(pick), "seconds": round(dt, 2), "ms_per_frame": round(1000 * dt / len(pick), 1),
-                              "MiB_per_s": round(len(pick) * NPY / MIB / dt, 1), "workers": 1,
+                              "MiB_per_s": round(len(pick) * NPY / MIB / dt, 1), "workers": 1, "seed": args.seed,
                               "note": "first read of each file on this device (no page cache), NAS mount"}
 
     # ---- preprocessing of new running-difference frames --------------------------------------------------
@@ -111,7 +112,7 @@ def main() -> int:
     ok = np.flatnonzero((j >= 0) & (tt[np.clip(j, 0, None)] >= tt - np.timedelta64(30, "m")))
     sel = rng.choice(ok, args.n_prep, replace=False)
     pairs = [(None, cat.fp.iloc[k], cat.fp.iloc[j[k]]) for k in sel]
-    scale = load_calibration(cache)["lasco_c2_rd"]["scale"]
+    scale = json.loads((data / "frames1024" / "calibration.json").read_text())["lasco_c2_rd"]["scale"]   # G1 calibration of record (the pack has none)
     scratch = Path(args.scratch) / "g2_gate_d_prep"
     scratch.mkdir(parents=True, exist_ok=True)
     times, nbytes = [], 0
@@ -125,7 +126,7 @@ def main() -> int:
         nbytes += (root / fp).stat().st_size + (root / prev).stat().st_size
     shutil.rmtree(scratch)
     tm = np.array(times)
-    res["rd_preprocess_single_process"] = {"pairs": len(tm), "s_per_frame_median": round(float(np.median(tm)), 3),
+    res["rd_preprocess_single_process"] = {"pairs": len(tm), "seed": args.seed, "s_per_frame_median": round(float(np.median(tm)), 3),
                                            "s_per_frame_mean": round(float(tm.mean()), 3),
                                            "MiB_read_per_frame": round(nbytes / len(tm) / MIB, 2)}
     for rule in ("latest", "earliest"):

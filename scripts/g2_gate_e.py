@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from g2_gate_c import load_catalog, with_prev  # noqa: E402
 from geoindex_daily.daily_index import default_data_dir  # noqa: E402
-from geoindex_daily.frames import cache_path, lasco_running_difference, load_calibration, load_frame  # noqa: E402
+from geoindex_daily.frames import cache_path, lasco_running_difference, load_frame  # noqa: E402
 from geoindex_daily.storm import image_slot_times  # noqa: E402
 
 H = pd.Timedelta(hours=1)
@@ -94,7 +94,7 @@ def main() -> int:
               & ~cat.t.duplicated(keep=False)].reset_index(drop=True)
     ct = qcc.t.to_numpy()
     pj, pok = with_prev(ct)
-    scale = load_calibration(PACK / "frames1024")["lasco_c2_rd"]["scale"]
+    scale = json.loads((data / "frames1024" / "calibration.json").read_text())["lasco_c2_rd"]["scale"]   # G1 calibration of record (the pack has none)
     sdo_tab = pd.read_parquet(PACK / "slot_table.parquet")
     sdo_tab["slot_time"] = sdo_tab.date + pd.to_timedelta(sdo_tab.slot_hour, unit="h")
     sdo_tab = sdo_tab.set_index(["source", "slot_time"]).datetime
